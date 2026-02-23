@@ -1,0 +1,10 @@
+brokerage,account,symbol,description,quantity,current_price,market_value,cost_basis_per_share,cost_basis_total,gain_loss_dollar,gain_loss_percent,asset_type
+fidelity,Fidelity Account,MAGS,LISTED FD TR ROUNDHILL MAGNIF,44.043,62.6,2757.09,68.11,2999.95,-242.86,-8.1,mutual_fund
+fidelity,Fidelity Account,SPAXX**,HELD IN MONEY MARKET,0.0,0.0,1754.05,0.0,0.0,0.0,0.0,cash
+fidelity,Fidelity Account,FCASH**,HELD IN FCASH,0.0,0.0,1603.16,0.0,0.0,0.0,0.0,stock
+fidelity,Fidelity Account,UNH,UNITEDHEALTH GROUP INC,5.0,290.0,1450.0,331.47,1657.35,-207.35,-12.52,stock
+fidelity,Fidelity Account,AMZN,AMAZON.COM INC,5.0,210.11,1050.55,252.05,1260.25,-209.7,-16.64,stock
+fidelity,Fidelity Account,OCUL,OCULAR THERAPEUTIX INC COM,126.051,7.78,980.67,11.9,1500.0,-519.33,-34.63,stock
+fidelity,Fidelity Account,KSTR,KRANESHARES TRUST SSE STAR MRKT 50,42.976,21.13,908.08,18.62,800.0,108.08,13.51,stock
+fidelity,Fidelity Account,SNOW,SNOWFLAKE INC. COMMON STOCK,2.0,172.5,345.0,212.98,425.96,-80.96,-19.01,stock
+fidelity,Fidelity Account,BLDP,BALLARD PWR SYS INC NEW COM ISIN #CA0585861085 SEDOL #2072717,20.0,2.11,42.2,34.46,689.17,-646.97,-93.88,stock
