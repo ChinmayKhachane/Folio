@@ -79,7 +79,7 @@ Two tables:
 1. Log in at WellsFargo.com → **Brokerage** → **Holdings** → **Export** (CSV)
 
 ### Robinhood
-1. Log in at Robinhood.com → **Account** → **Statements & History** → Download CSV
+1. Log in  → Automatically imports positions
 
 ## Quick Start
 
