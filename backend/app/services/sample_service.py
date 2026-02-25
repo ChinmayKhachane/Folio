@@ -1,5 +1,8 @@
 """
 Sample data service — generates realistic demo CSVs and loads them.
+
+Note: Only generates samples for CSV-based brokerages (Fidelity, WellsTrade).
+Robinhood uses API import via robin_stocks.
 """
 
 from pathlib import Path
@@ -18,7 +21,7 @@ INDIVIDUAL - X12345678,GOOGL,ALPHABET INC CL A,25,$178.50,"$4,462.50",$45.00,+1.
 INDIVIDUAL - X12345678,VTI,VANGUARD TOTAL STOCK MARKET ETF,100,$265.80,"$26,580.00",$230.00,+0.87%,"$6,580.00",+32.90%,$200.00,"$20,000.00",Cash
 INDIVIDUAL - X12345678,AMZN,AMAZON.COM INC,20,$198.75,"$3,975.00",$35.00,+0.89%,"$775.00",+24.22%,$160.00,"$3,200.00",Cash
 INDIVIDUAL - X12345678,NVDA,NVIDIA CORP,40,$135.50,"$5,420.00",$280.00,+5.45%,"$2,220.00",+69.38%,$80.00,"$3,200.00",Cash
-INDIVIDUAL - X12345678,SPAXX,FIDELITY GOVT MONEY MARKET,1,"$1.00","$5,340.00",$0.00,0.00%,$0.00,0.00%,$1.00,"$5,340.00",Cash
+INDIVIDUAL - X12345678,SPAXX,FIDELITY GOVT MONEY MARKET,5340,"$1.00","$5,340.00",$0.00,0.00%,$0.00,0.00%,$1.00,"$5,340.00",Cash
 ROTH IRA - X98765432,VTI,VANGUARD TOTAL STOCK MARKET ETF,75,$265.80,"$19,935.00",$172.50,+0.87%,"$4,935.00",+32.90%,$200.00,"$15,000.00",Cash
 ROTH IRA - X98765432,VXUS,VANGUARD TOTAL INTERNATIONAL ETF,120,$58.90,"$7,068.00",$48.00,+0.68%,"$1,068.00",+17.80%,$50.00,"$6,000.00",Cash
 ROTH IRA - X98765432,BND,VANGUARD TOTAL BOND MARKET ETF,80,$71.25,"$5,700.00",-$16.00,-0.28%,"-$300.00",-5.00%,$75.00,"$6,000.00",Cash"""
@@ -31,18 +34,7 @@ WFA-7891234,PG,PROCTER & GAMBLE CO COM,30,$168.45,"$5,053.50","$4,200.00","$853.
 WFA-7891234,XOM,EXXON MOBIL CORP COM,50,$108.20,"$5,410.00","$4,500.00","$910.00",20.22%
 WFA-7891234,VYM,VANGUARD HIGH DIVIDEND YIELD ETF,60,$119.55,"$7,173.00","$6,000.00","$1,173.00",19.55%
 WFA-7891234,SCHD,SCHWAB US DIVIDEND EQUITY ETF,80,$82.40,"$6,592.00","$5,600.00","$992.00",17.71%
-WFA-7891234,CASH,CASH BALANCE,1,$1.00,"$3,215.00","$3,215.00",$0.00,0.00%"""
-
-_ROBINHOOD_CSV = """Instrument,Symbol,Quantity,Average Cost,Total Cost,Current Price,Equity,Total Return,Percent Change
-NVIDIA Corp,NVDA,35,$82.50,"$2,887.50",$135.50,"$4,742.50","$1,855.00",64.26%
-Tesla Inc,TSLA,15,$195.00,"$2,925.00",$248.30,"$3,724.50",$799.50,27.33%
-Advanced Micro Devices,AMD,60,$112.00,"$6,720.00",$158.45,"$9,507.00","$2,787.00",41.47%
-Palantir Technologies,PLTR,200,$15.50,"$3,100.00",$82.90,"$16,580.00","$13,480.00",434.84%
-SoFi Technologies,SOFI,150,$7.80,"$1,170.00",$12.35,"$1,852.50",$682.50,58.33%
-Apple Inc,AAPL,10,$165.00,"$1,650.00",$229.98,"$2,299.80",$649.80,39.38%
-Bitcoin (BTC),BTC,0.5,"$42,000.00","$21,000.00","$97,500.00","$48,750.00","$27,750.00",132.14%
-Ethereum (ETH),ETH,3.0,"$2,200.00","$6,600.00","$3,450.00","$10,350.00","$3,750.00",56.82%
-VOO S&P 500 ETF,VOO,12,$420.00,"$5,040.00",$535.80,"$6,429.60","$1,389.60",27.57%"""
+WFA-7891234,CASH,CASH BALANCE,3215,$1.00,"$3,215.00","$3,215.00",$0.00,0.00%"""
 
 
 class SampleDataService:
@@ -59,7 +51,6 @@ class SampleDataService:
         for name, content in [
             ("fidelity_sample.csv", _FIDELITY_CSV),
             ("wellstrade_sample.csv", _WELLSTRADE_CSV),
-            ("robinhood_sample.csv", _ROBINHOOD_CSV),
         ]:
             path = SAMPLES_DIR / name
             path.write_text(content.strip())
@@ -68,14 +59,19 @@ class SampleDataService:
         return files
 
     async def load_samples(self) -> dict:
-        """Generate sample files, parse them, and load into the database."""
+        """
+        Generate sample files, parse them, and load into the database.
+        
+        Note: Only loads Fidelity and WellsTrade samples.
+        Robinhood data should be imported via API using robin_stocks.
+        """
         self.generate_sample_files()
 
         upload_service = UploadService(self._session)
         total_count = 0
         brokerages_loaded = []
 
-        for brokerage in ("fidelity", "wellstrade", "robinhood"):
+        for brokerage in ("fidelity", "wellstrade"):
             path = SAMPLES_DIR / f"{brokerage}_sample.csv"
             content = path.read_text()
             upload = await upload_service.process_upload(
@@ -88,7 +84,7 @@ class SampleDataService:
             brokerages_loaded.append(brokerage)
 
         return {
-            "message": f"Loaded {total_count} sample holdings across {len(brokerages_loaded)} brokerages",
+            "message": f"Loaded {total_count} sample holdings from {', '.join(brokerages_loaded)}",
             "count": total_count,
             "brokerages": brokerages_loaded,
         }

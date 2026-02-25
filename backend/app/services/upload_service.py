@@ -4,7 +4,7 @@ Upload service — orchestrates the CSV upload lifecycle.
 Responsibilities:
   1. Create an Upload record
   2. Invoke the correct parser via ParserFactory
-  3. Supersede any previous active uploads for the same brokerage
+  3. Set new uploads as active, marking others inactive for the same brokerage
   4. Persist parsed holdings to the database
   5. Update upload metadata (count, total value)
   6. Allow users to switch which upload is active per brokerage
@@ -26,17 +26,17 @@ class UploadService:
         self._session = session
 
     async def process_upload(
-        self,
-        brokerage: str,
-        filename: str,
-        content: str,
-        account_label: str = "",
-        is_demo: bool = False,
+            self,
+            brokerage: str,
+            filename: str,
+            content: str,
+            account_label: str = "",
+            is_demo: bool = False,
     ) -> Upload:
         """
         Full upload pipeline:
-          parse CSV → supersede old uploads → persist new holdings → return Upload.
-        
+          parse CSV → mark others inactive → persist new holdings → return Upload.
+
         Raises ValueError if parsing fails or yields no results.
         """
         # 1. Parse the CSV
@@ -49,14 +49,10 @@ class UploadService:
                 "Check the file format and column headers."
             )
 
-        # 2. If this is a real upload, supersede ALL demo data first
-        if not is_demo:
-            await self._supersede_demo_data()
+        # 2. Mark other uploads for this brokerage as superseded
+        await self._deactivate_others(brokerage)
 
-        # 3. Supersede previous active uploads for this brokerage (same source type)
-        await self._supersede_previous(brokerage, is_demo)
-
-        # 4. Create the Upload record
+        # 3. Create the Upload record
         total_value = sum(h.market_value for h in parsed_holdings)
         upload = Upload(
             brokerage=brokerage,
@@ -69,14 +65,14 @@ class UploadService:
         self._session.add(upload)
         await self._session.flush()  # get upload.id assigned
 
-        # 5. Create Holding records linked to this upload
+        # 4. Create Holding records linked to this upload
         holding_models = [
             self._schema_to_model(h, upload.id)
             for h in parsed_holdings
         ]
         self._session.add_all(holding_models)
 
-        # 6. Commit the transaction
+        # 5. Commit the transaction
         await self._session.commit()
         await self._session.refresh(upload)
 
@@ -99,12 +95,8 @@ class UploadService:
         if not holdings:
             raise ValueError(f"No holdings provided for {brokerage} import.")
 
-        # If this is a real upload, supersede ALL demo data first
-        if not is_demo:
-            await self._supersede_demo_data()
-
-        # Supersede previous active uploads for this brokerage
-        await self._supersede_previous(brokerage, is_demo)
+        # Mark other uploads for this brokerage as superseded
+        await self._deactivate_others(brokerage)
 
         # Create the Upload record
         total_value = sum(h.market_value for h in holdings)
@@ -163,7 +155,7 @@ class UploadService:
     async def activate_upload(self, upload_id: str) -> Upload:
         """
         Set a specific upload as active for its brokerage.
-        All other uploads for the same brokerage (and same demo status) become superseded.
+        All other uploads for the same brokerage become superseded.
 
         Raises ValueError if the upload is not found.
         """
@@ -175,16 +167,8 @@ class UploadService:
         if not upload:
             raise ValueError(f"Upload not found: {upload_id}")
 
-        # Supersede all other uploads for this brokerage + demo status
-        await self._session.execute(
-            update(Upload)
-            .where(
-                Upload.brokerage == upload.brokerage,
-                Upload.is_demo == upload.is_demo,
-                Upload.status != UploadStatus.FAILED,
-            )
-            .values(status=UploadStatus.SUPERSEDED)
-        )
+        # Deactivate all others for this brokerage
+        await self._deactivate_others(upload.brokerage)
 
         # Activate the chosen one
         upload.status = UploadStatus.ACTIVE
@@ -210,7 +194,6 @@ class UploadService:
             raise ValueError(f"Upload not found: {upload_id}")
 
         brokerage = upload.brokerage
-        is_demo = upload.is_demo
         was_active = upload.status == UploadStatus.ACTIVE
         count = upload.holdings_count
 
@@ -228,7 +211,6 @@ class UploadService:
                 select(Upload)
                 .where(
                     Upload.brokerage == brokerage,
-                    Upload.is_demo == is_demo,
                     Upload.status != UploadStatus.FAILED,
                 )
                 .order_by(Upload.created_at.desc())
@@ -243,23 +225,19 @@ class UploadService:
 
     # ── Private helpers ──────────────────────────────────────────────
 
-    async def _supersede_previous(self, brokerage: str, is_demo: bool = False) -> None:
-        """Mark all existing active uploads for this brokerage (and same source type) as superseded."""
+    async def _deactivate_others(self, brokerage: str) -> None:
+        """
+        Mark all active uploads for this brokerage as superseded.
+
+        This allows multiple uploads to coexist (including demo and real data),
+        and users can switch between them at any time.
+        """
         await self._session.execute(
             update(Upload)
             .where(
                 Upload.brokerage == brokerage,
                 Upload.status == UploadStatus.ACTIVE,
-                Upload.is_demo == is_demo,
             )
-            .values(status=UploadStatus.SUPERSEDED)
-        )
-
-    async def _supersede_demo_data(self) -> None:
-        """Supersede ALL active demo uploads across all brokerages."""
-        await self._session.execute(
-            update(Upload)
-            .where(Upload.is_demo == True, Upload.status == UploadStatus.ACTIVE)
             .values(status=UploadStatus.SUPERSEDED)
         )
 
