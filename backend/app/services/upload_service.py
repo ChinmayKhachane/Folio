@@ -7,9 +7,10 @@ Responsibilities:
   3. Supersede any previous active uploads for the same brokerage
   4. Persist parsed holdings to the database
   5. Update upload metadata (count, total value)
+  6. Allow users to switch which upload is active per brokerage
 """
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, delete as sql_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.holding import Holding, AssetType
@@ -146,6 +147,99 @@ class UploadService:
             .order_by(Upload.created_at.desc())
         )
         return list(result.scalars().all())
+
+    async def get_uploads_for_brokerage(self, brokerage: str) -> list[Upload]:
+        """Return all non-failed uploads for a brokerage, ordered by date desc."""
+        result = await self._session.execute(
+            select(Upload)
+            .where(
+                Upload.brokerage == brokerage,
+                Upload.status != UploadStatus.FAILED,
+            )
+            .order_by(Upload.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def activate_upload(self, upload_id: str) -> Upload:
+        """
+        Set a specific upload as active for its brokerage.
+        All other uploads for the same brokerage (and same demo status) become superseded.
+
+        Raises ValueError if the upload is not found.
+        """
+        # Find the target upload
+        result = await self._session.execute(
+            select(Upload).where(Upload.id == upload_id)
+        )
+        upload = result.scalar_one_or_none()
+        if not upload:
+            raise ValueError(f"Upload not found: {upload_id}")
+
+        # Supersede all other uploads for this brokerage + demo status
+        await self._session.execute(
+            update(Upload)
+            .where(
+                Upload.brokerage == upload.brokerage,
+                Upload.is_demo == upload.is_demo,
+                Upload.status != UploadStatus.FAILED,
+            )
+            .values(status=UploadStatus.SUPERSEDED)
+        )
+
+        # Activate the chosen one
+        upload.status = UploadStatus.ACTIVE
+        await self._session.commit()
+        await self._session.refresh(upload)
+        return upload
+
+    async def delete_upload(self, upload_id: str) -> dict:
+        """
+        Delete a specific upload and its holdings.
+
+        If the deleted upload was active, the most recent remaining upload
+        for that brokerage is automatically promoted to active.
+
+        Raises ValueError if the upload is not found.
+        """
+        # Find the target upload
+        result = await self._session.execute(
+            select(Upload).where(Upload.id == upload_id)
+        )
+        upload = result.scalar_one_or_none()
+        if not upload:
+            raise ValueError(f"Upload not found: {upload_id}")
+
+        brokerage = upload.brokerage
+        is_demo = upload.is_demo
+        was_active = upload.status == UploadStatus.ACTIVE
+        count = upload.holdings_count
+
+        # Delete holdings then upload
+        await self._session.execute(
+            sql_delete(Holding).where(Holding.upload_id == upload_id)
+        )
+        await self._session.execute(
+            sql_delete(Upload).where(Upload.id == upload_id)
+        )
+
+        # If deleted upload was active, promote the most recent remaining one
+        if was_active:
+            remaining = await self._session.execute(
+                select(Upload)
+                .where(
+                    Upload.brokerage == brokerage,
+                    Upload.is_demo == is_demo,
+                    Upload.status != UploadStatus.FAILED,
+                )
+                .order_by(Upload.created_at.desc())
+                .limit(1)
+            )
+            next_upload = remaining.scalar_one_or_none()
+            if next_upload:
+                next_upload.status = UploadStatus.ACTIVE
+
+        await self._session.commit()
+        return {"message": f"Deleted upload with {count} holdings from {brokerage}"}
 
     # ── Private helpers ──────────────────────────────────────────────
 

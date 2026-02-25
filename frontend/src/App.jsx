@@ -49,16 +49,27 @@ const GainIndicator = ({ value, percent, size = "md" }) => {
 // ─────────────────────────────────────────────
 // UPLOAD PANEL
 // ─────────────────────────────────────────────
-
-
-// ... existing code ...
-
 const UploadPanel = ({ onUploadComplete }) => {
   const [uploading, setUploading] = useState(null);
   const [message, setMessage] = useState(null);
   const fileInputs = useRef({});
   const [rhModal, setRhModal] = useState(false);
   const [rhForm, setRhForm] = useState({ username: "", password: "" });
+  const [uploadHistory, setUploadHistory] = useState({});
+  const [expandedBrokerage, setExpandedBrokerage] = useState(null);
+
+  const fetchUploadHistory = useCallback(async () => {
+    const history = {};
+    for (const brokerage of ["fidelity", "wellstrade"]) {
+      try {
+        const res = await fetch(`${API}/uploads/by-brokerage/${brokerage}`);
+        if (res.ok) history[brokerage] = await res.json();
+      } catch {}
+    }
+    setUploadHistory(history);
+  }, []);
+
+  useEffect(() => { fetchUploadHistory(); }, [fetchUploadHistory]);
 
   const handleUpload = async (brokerage, file) => {
     if (!file) return;
@@ -71,11 +82,40 @@ const UploadPanel = ({ onUploadComplete }) => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Upload failed");
       setMessage({ type: "success", text: data.message });
+      await fetchUploadHistory();
       onUploadComplete();
     } catch (err) {
       setMessage({ type: "error", text: err.message });
     } finally {
       setUploading(null);
+    }
+  };
+
+  const handleActivate = async (uploadId) => {
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/uploads/${uploadId}/activate`, { method: "PUT" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Activation failed");
+      setMessage({ type: "success", text: data.message });
+      await fetchUploadHistory();
+      onUploadComplete();
+    } catch (err) {
+      setMessage({ type: "error", text: err.message });
+    }
+  };
+
+  const handleDeleteUpload = async (uploadId) => {
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/uploads/${uploadId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Delete failed");
+      setMessage({ type: "success", text: data.message });
+      await fetchUploadHistory();
+      onUploadComplete();
+    } catch (err) {
+      setMessage({ type: "error", text: err.message });
     }
   };
 
@@ -111,6 +151,7 @@ const UploadPanel = ({ onUploadComplete }) => {
       const res = await fetch(`${API}/samples/load`, { method: "POST" });
       const data = await res.json();
       setMessage({ type: "success", text: data.message });
+      await fetchUploadHistory();
       onUploadComplete();
     } catch (err) {
       setMessage({ type: "error", text: err.message });
@@ -119,41 +160,111 @@ const UploadPanel = ({ onUploadComplete }) => {
     }
   };
 
+  const formatDate = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  };
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {Object.entries(BROKERAGE_META).map(([key, meta]) => (
-          <div key={key} className={`relative border border-zinc-800 rounded-xl p-5 bg-gradient-to-br ${meta.gradient} hover:border-zinc-600 transition-all group`}>
-            {key !== "robinhood" && (
-              <input type="file" accept=".csv" ref={(el) => (fileInputs.current[key] = el)} className="hidden"
-                onChange={(e) => { handleUpload(key, e.target.files[0]); e.target.value = ""; }} />
-            )}
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-3 h-3 rounded-full" style={{ backgroundColor: meta.color }} />
-              <span className="font-semibold text-zinc-200 tracking-wide">{meta.label}</span>
+        {Object.entries(BROKERAGE_META).map(([key, meta]) => {
+          const uploads = uploadHistory[key] || [];
+          const hasUploads = uploads.length > 0;
+          const isExpanded = expandedBrokerage === key;
+
+          return (
+            <div key={key} className={`relative border border-zinc-800 rounded-xl p-5 bg-gradient-to-br ${meta.gradient} hover:border-zinc-600 transition-all group`}>
+              {key !== "robinhood" && (
+                <input type="file" accept=".csv" ref={(el) => (fileInputs.current[key] = el)} className="hidden"
+                  onChange={(e) => { handleUpload(key, e.target.files[0]); e.target.value = ""; }} />
+              )}
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: meta.color }} />
+                <span className="font-semibold text-zinc-200 tracking-wide">{meta.label}</span>
+              </div>
+              <p className="text-xs text-zinc-500 mb-4 leading-relaxed">
+                {key === "fidelity" && "Positions → Download CSV from your Fidelity portfolio page"}
+                {key === "wellstrade" && "Holdings → Export CSV from your Wells Fargo brokerage"}
+                {key === "robinhood" && "Sign in to import positions directly from your Robinhood account"}
+              </p>
+              {key === "robinhood" ? (
+                <button onClick={() => setRhModal(true)} disabled={uploading === "robinhood"}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all"
+                  style={{ backgroundColor: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}44` }}>
+                  {uploading === "robinhood" ? <RefreshCw size={14} className="animate-spin" /> : <ArrowUpRight size={14} />}
+                  {uploading === "robinhood" ? "Importing..." : "Connect & Import"}
+                </button>
+              ) : (
+                <button onClick={() => fileInputs.current[key]?.click()} disabled={uploading === key}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all"
+                  style={{ backgroundColor: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}44` }}>
+                  {uploading === key ? <RefreshCw size={14} className="animate-spin" /> : <Upload size={14} />}
+                  {uploading === key ? "Parsing..." : "Upload CSV"}
+                </button>
+              )}
+
+              {/* Upload history toggle for CSV brokerages */}
+              {key !== "robinhood" && hasUploads && (
+                <button onClick={() => setExpandedBrokerage(isExpanded ? null : key)}
+                  className="w-full flex items-center justify-center gap-1 mt-3 px-2 py-1.5 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors">
+                  {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  {uploads.length} upload{uploads.length !== 1 ? "s" : ""} — {isExpanded ? "hide" : "manage"}
+                </button>
+              )}
+
+              {/* Upload history list */}
+              {key !== "robinhood" && isExpanded && (
+                <div className="mt-2 space-y-1.5 border-t border-zinc-800/50 pt-3">
+                  {uploads.map((u) => (
+                    <div key={u.id}
+                      className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs transition-all ${
+                        u.status === "active"
+                          ? "bg-zinc-800/60 border border-zinc-700"
+                          : "bg-zinc-900/30 border border-transparent hover:border-zinc-800"
+                      }`}>
+                      {/* Active indicator */}
+                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${u.status === "active" ? "bg-emerald-400" : "bg-zinc-600"}`} />
+
+                      {/* Info */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-zinc-300 truncate font-medium">{u.filename}</span>
+                          {u.status === "active" && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold uppercase tracking-wider flex-shrink-0">Active</span>
+                          )}
+                          {u.is_demo && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 font-semibold uppercase tracking-wider flex-shrink-0">Demo</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-zinc-600 mt-0.5">
+                          {u.holdings_count} holdings · {fmtCompact(u.total_value)} · {formatDate(u.created_at)}
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        {u.status !== "active" && (
+                          <button onClick={() => handleActivate(u.id)}
+                            title="Set as active"
+                            className="px-2 py-1 rounded text-[10px] font-medium text-zinc-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-all">
+                            Use
+                          </button>
+                        )}
+                        <button onClick={() => handleDeleteUpload(u.id)}
+                          title="Delete this upload"
+                          className="p-1 rounded text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition-all">
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <p className="text-xs text-zinc-500 mb-4 leading-relaxed">
-              {key === "fidelity" && "Positions → Download CSV from your Fidelity portfolio page"}
-              {key === "wellstrade" && "Holdings → Export CSV from your Wells Fargo brokerage"}
-              {key === "robinhood" && "Sign in to import positions directly from your Robinhood account"}
-            </p>
-            {key === "robinhood" ? (
-              <button onClick={() => setRhModal(true)} disabled={uploading === "robinhood"}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all"
-                style={{ backgroundColor: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}44` }}>
-                {uploading === "robinhood" ? <RefreshCw size={14} className="animate-spin" /> : <ArrowUpRight size={14} />}
-                {uploading === "robinhood" ? "Importing..." : "Connect & Import"}
-              </button>
-            ) : (
-              <button onClick={() => fileInputs.current[key]?.click()} disabled={uploading === key}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all"
-                style={{ backgroundColor: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}44` }}>
-                {uploading === key ? <RefreshCw size={14} className="animate-spin" /> : <Upload size={14} />}
-                {uploading === key ? "Parsing..." : "Upload CSV"}
-              </button>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Robinhood Login Modal */}
@@ -222,36 +333,38 @@ const UploadPanel = ({ onUploadComplete }) => {
 // STAT CARD
 // ─────────────────────────────────────────────
 const StatCard = ({ label, value, subValue, icon: Icon, color = "#60A5FA" }) => (
-  <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 hover:border-zinc-700 transition-all">
-    <div className="flex items-center justify-between mb-2">
-      <span className="text-xs text-zinc-500 uppercase tracking-widest font-medium">{label}</span>
-      {Icon && <Icon size={16} style={{ color }} className="opacity-50" />}
+    <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 hover:border-zinc-700 transition-all">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs text-zinc-500 uppercase tracking-widest font-medium">{label}</span>
+        {Icon && <Icon size={16} style={{ color }} className="opacity-50" />}
+      </div>
+      <div className="text-2xl font-bold text-zinc-100 font-mono tracking-tight">{value}</div>
+      {subValue && <div className="mt-1">{subValue}</div>}
     </div>
-    <div className="text-2xl font-bold text-zinc-100 font-mono tracking-tight">{value}</div>
-    {subValue && <div className="mt-1">{subValue}</div>}
-  </div>
-);
+  );
 
-// ─────────────────────────────────────────────
-// HOLDINGS TABLE
-// ─────────────────────────────────────────────
-const HoldingsTable = ({ holdings, showBrokerage = true }) => {
-  const [sortKey, setSortKey] = useState("market_value");
-  const [sortDir, setSortDir] = useState("desc");
-  const [filter, setFilter] = useState("");
 
-  const toggleSort = (key) => {
-    if (sortKey === key) setSortDir(sortDir === "desc" ? "asc" : "desc");
-    else { setSortKey(key); setSortDir("desc"); }
-  };
-
-  const filtered = holdings.filter((h) => {
-    const q = filter.toLowerCase();
-    return !q || h.symbol.toLowerCase().includes(q) || h.description.toLowerCase().includes(q) || h.brokerage.toLowerCase().includes(q);
-  });
-
-  const sorted = [...filtered].sort((a, b) => {
-    const av = a[sortKey] ?? 0, bv = b[sortKey] ?? 0;
+  
+  // ─────────────────────────────────────────────
+  // HOLDINGS TABLE
+  // ─────────────────────────────────────────────
+  const HoldingsTable = ({ holdings, showBrokerage = true }) => {
+    const [sortKey, setSortKey] = useState("market_value");
+    const [sortDir, setSortDir] = useState("desc");
+    const [filter, setFilter] = useState("");
+  
+    const toggleSort = (key) => {
+      if (sortKey === key) setSortDir(sortDir === "desc" ? "asc" : "desc");
+      else { setSortKey(key); setSortDir("desc"); }
+    };
+  
+    const filtered = holdings.filter((h) => {
+      const q = filter.toLowerCase();
+      return !q || h.symbol.toLowerCase().includes(q) || h.description.toLowerCase().includes(q) || h.brokerage.toLowerCase().includes(q);
+    });
+  
+    const sorted = [...filtered].sort((a, b) => {
+      const av = a[sortKey] ?? 0, bv = b[sortKey] ?? 0;
     return sortDir === "desc" ? (bv > av ? 1 : -1) : (av > bv ? 1 : -1);
   });
 
