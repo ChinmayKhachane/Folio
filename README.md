@@ -1,6 +1,8 @@
 # Folio — Multi-Brokerage Portfolio Aggregator
 
-A full-stack application that aggregates holdings from **Fidelity**, **WellsTrade**, and **Robinhood** via CSV uploads, normalizes them into a unified schema persisted in a relational database, and presents a rich analytics dashboard.
+A full-stack application that aggregates holdings from **Fidelity**, **WellsTrade**, and **Robinhood**, normalizes them into a unified schema persisted in a relational database, and presents a rich analytics dashboard.
+
+Fidelity and WellsTrade are imported via CSV upload. Robinhood is imported live via API using your credentials.
 
 ## Architecture
 
@@ -18,6 +20,10 @@ A full-stack application that aggregates holdings from **Fidelity**, **WellsTrad
 backend/
 ├── run.py                          # CLI entrypoint
 ├── requirements.txt
+├── data/
+│   ├── folio.db                    # SQLite database (auto-created)
+│   ├── samples/                    # Generated sample CSV files
+│   └── exports/                    # Generated export CSV files
 └── app/
     ├── main.py                     # FastAPI app factory + lifespan
     ├── config.py                   # Centralized settings (env vars, DB URL)
@@ -33,18 +39,19 @@ backend/
     │   ├── base.py                 # Abstract BaseCSVParser (template method)
     │   ├── fidelity.py             # Fidelity-specific parser
     │   ├── wellstrade.py           # WellsTrade-specific parser
-    │   ├── robinhood.py            # Robinhood-specific parser
     │   └── factory.py              # ParserFactory (registry pattern)
     ├── services/
     │   ├── upload_service.py       # Upload lifecycle + superseding logic
     │   ├── holding_service.py      # Holdings CRUD (active uploads only)
     │   ├── portfolio_service.py    # Cross-brokerage aggregation analytics
+    │   ├── robinhood_service.py    # Robinhood API login + holdings fetch
     │   ├── export_service.py       # CSV export generation
     │   └── sample_service.py       # Demo data generation + loading
     ├── routers/
-    │   ├── uploads.py              # POST /uploads/{brokerage}, GET /uploads
+    │   ├── uploads.py              # POST /uploads/{brokerage}, GET /uploads, etc.
     │   ├── holdings.py             # GET/DELETE /holdings
     │   ├── portfolio.py            # GET /portfolio/summary, /portfolio/brokerage/{b}
+    │   ├── robinhood.py            # POST /robinhood/import
     │   ├── export.py               # GET /export/csv
     │   └── samples.py              # POST /samples/generate, /samples/load
     └── utils/
@@ -67,19 +74,23 @@ DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/folio
 ```
 
 Two tables:
-- **uploads** — tracks each CSV import event (brokerage, filename, status, timestamp)
+- **uploads** — tracks each import event (brokerage, source filename, status, timestamp, holdings count, total value)
 - **holdings** — individual positions linked to an upload via foreign key
 
-## How to Get Your CSV Data
+## How to Get Your Data
 
-### Fidelity
+### Fidelity (CSV)
 1. Log in at Fidelity.com → **Accounts & Trade** → **Portfolio** → **Download** (CSV)
+2. Upload via the dashboard or `POST /uploads/fidelity`
 
-### WellsTrade
+### WellsTrade (CSV)
 1. Log in at WellsFargo.com → **Brokerage** → **Holdings** → **Export** (CSV)
+2. Upload via the dashboard or `POST /uploads/wellstrade`
 
-### Robinhood
-1. Log in  → Automatically imports positions
+### Robinhood (API)
+1. Use the dashboard's Robinhood import panel, or call `POST /robinhood/import` with your username and password
+2. If MFA is enabled, approve the login push notification on your phone
+3. Positions are fetched live and stored — no CSV needed
 
 ## Quick Start
 
@@ -102,19 +113,24 @@ npm run dev                    # http://localhost:5173
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/uploads/{brokerage}` | Upload a brokerage CSV |
-| GET | `/uploads` | Upload history |
-| GET | `/holdings?brokerage=` | Active holdings (optional filter) |
-| GET | `/holdings/symbol/{sym}` | Holdings by symbol across brokerages |
-| DELETE | `/holdings/{brokerage}` | Remove brokerage data |
-| DELETE | `/holdings` | Clear all |
-| GET | `/portfolio/summary` | Cross-brokerage analytics |
+| POST | `/uploads/{brokerage}` | Upload a CSV file (fidelity, wellstrade) |
+| GET | `/uploads` | Full upload history |
+| GET | `/uploads/by-brokerage/{brokerage}` | All uploads for a specific brokerage |
+| PUT | `/uploads/{upload_id}/activate` | Switch the active snapshot for a brokerage |
+| DELETE | `/uploads/{upload_id}` | Delete an upload and its holdings |
+| POST | `/robinhood/import` | Import holdings from Robinhood via API credentials |
+| GET | `/holdings` | Active holdings (optional `?brokerage=` filter) |
+| GET | `/holdings/symbol/{sym}` | Holdings for a symbol across all brokerages |
+| DELETE | `/holdings/{brokerage}` | Remove all holdings for a brokerage |
+| DELETE | `/holdings` | Clear all holdings |
+| GET | `/portfolio/summary` | Cross-brokerage aggregated analytics |
 | GET | `/portfolio/brokerage/{name}` | Per-brokerage analytics |
-| GET | `/export/csv` | Download combined CSV |
+| GET | `/export/csv` | Download combined CSV of all active holdings |
 | GET | `/export/csv/{brokerage}` | Download per-brokerage CSV |
-| POST | `/samples/load` | Load demo data |
+| POST | `/samples/generate` | Write sample CSV files to disk (no DB import) |
+| POST | `/samples/load` | Generate sample files and load them into the DB |
 
-Docs at `http://localhost:8000/docs`.
+Interactive docs at `http://localhost:8000/docs`.
 
 ## Adding a New Brokerage
 
